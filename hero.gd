@@ -5,6 +5,8 @@ extends CharacterBody2D
 @export var gravity := 1780.0
 @export var grace_time := 0.095
 @export var buffer_time := 0.125
+signal leaped
+var end_x := 4000.0
 var grace := 0.0
 var buffered := 0.0
 var distance := 0.0
@@ -33,21 +35,25 @@ func _physics_process(dt: float) -> void:
 	buffered = buffer_time if Input.is_action_just_pressed('leap') else maxf(0, buffered - dt)
 	if buffered > 0 and grace > 0:
 		velocity.y = -impulse
+		leaped.emit()
 		grace = 0
 		buffered = 0
 	if not Input.is_action_pressed('leap'):
 		velocity.y = maxf(velocity.y, -355)
 	velocity.y = minf(1100, velocity.y + gravity * dt * (1.25 if velocity.y > 0 else 1.0))
 	move_and_slide()
-	position.x = clampf(position.x, 24, 3820)
+	position.x = clampf(position.x, 24, end_x)
 	if not is_on_floor():
 		show_frame(4 if velocity.y < 0 else 5)
 	elif absf(velocity.x) > 5:
 		distance += absf(velocity.x) * dt
-		show_frame([1,2,3,2][int(distance/31) % 4])
+		show_frame([1,2,3,1,2,3][int(distance/31) % 6])
 	else:
 		show_frame(0)
 
 func show_frame(index: int) -> void:
 	pose.texture = frames[index]
-	pose.position = Vector2(-pose.texture.get_width()*0.5, -pose.texture.get_height()) * pose.scale
+	var anchor: float = [15,31,39,24,31,30][index]
+	if pose.flip_h:
+		anchor = pose.texture.get_width() - anchor
+	pose.position = Vector2(-anchor, -pose.texture.get_height() + (3 if index < 4 else 0))
