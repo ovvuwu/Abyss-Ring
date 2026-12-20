@@ -2,8 +2,8 @@ extends Node
 var bank := {}
 var muted := false
 func _ready():
-	for cue in {'lift':[245,490,0.12], 'gem':[884,1330,0.24], 'fall':[185,52,0.35], 'save':[440,880,0.5], 'gate':[330,660,0.85]}.keys():
-		var values = {'lift':[245,490,0.12], 'gem':[884,1330,0.24], 'fall':[185,52,0.35], 'save':[440,880,0.5], 'gate':[330,660,0.85]}[cue]
+	for cue in {'hit':[640,85,0.15], 'lift':[245,490,0.12], 'gem':[884,1330,0.24], 'fall':[185,52,0.35], 'save':[440,880,0.5], 'gate':[330,660,0.85]}.keys():
+		var values = {'hit':[640,85,0.15], 'lift':[245,490,0.12], 'gem':[884,1330,0.24], 'fall':[185,52,0.35], 'save':[440,880,0.5], 'gate':[330,660,0.85]}[cue]
 		var wav := AudioStreamWAV.new()
 		wav.mix_rate = 22050
 		wav.format = AudioStreamWAV.FORMAT_16_BITS

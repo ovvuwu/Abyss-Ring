@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://course.gd" id="1"]
 [ext_resource type="Script" path="res://hero.gd" id="2"]
 [sub_resource type="RectangleShape2D" id="body"]
-size = Vector2(34, 81)
+size = Vector2(36, 96)
 
 [node name="Course" type="Node2D"]
 script = ExtResource("1")
@@ -13,7 +13,7 @@ z_index = 2
 script = ExtResource("2")
 
 [node name="Body" type="CollisionShape2D" parent="Hero"]
-position = Vector2(0, -40.5)
+position = Vector2(0, -48)
 shape = SubResource("body")
 
 [node name="Pose" type="Sprite2D" parent="Hero"]

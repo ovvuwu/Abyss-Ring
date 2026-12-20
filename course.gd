@@ -1,10 +1,15 @@
 extends Node2D
 const Tracks = preload('res://tracks.gd')
-const ACTIONS := ['left','right','leap']
+const ACTIONS := ['left','right','leap','strike']
 const START := Vector2(150,0)
 @onready var hero = $Hero
 @onready var camera: Camera2D = $Camera
 var sound = preload('res://sound.gd').new()
+var intro_time := 0.0
+var ambience
+var lifts := {}
+var lift_gems := {}
+var eyes := {}
 var sky := Sprite2D.new()
 var terrain := Node2D.new()
 var ui := CanvasLayer.new()
@@ -34,7 +39,7 @@ var config := ConfigFile.new()
 var save_path := 'user://ring.cfg'
 
 func _ready():
-	var keys := {'left':[KEY_A,KEY_LEFT],'right':[KEY_D,KEY_RIGHT],'leap':[KEY_W,KEY_SPACE,KEY_UP],'restart':[KEY_R]}
+	var keys := {'left':[KEY_A,KEY_LEFT],'right':[KEY_D,KEY_RIGHT],'leap':[KEY_W,KEY_SPACE,KEY_UP],'restart':[KEY_R],'strike':[KEY_X,KEY_J]}
 	for action in keys:
 		if not InputMap.has_action(action): InputMap.add_action(action)
 		for key in keys[action]:
@@ -42,13 +47,14 @@ func _ready():
 			event.physical_keycode = key
 			InputMap.action_add_event(action,event)
 	add_child(sound)
+	hero.struck.connect(sound.play.bind('hit'))
 	hero.leaped.connect(sound.play.bind('lift'))
 	if config.load('user://ring.cfg') == OK:
 		unlocked = clampi(config.get_value('progress','open',0),0,4)
 		best = config.get_value('progress','best',best)
 		cleared = config.get_value('progress','done',false)
 		sound.muted = config.get_value('progress','mute',false)
-	sky.texture = preload('res://art/abyss.png')
+	sky.texture = preload('res://art/prison.png')
 	sky.scale = Vector2(1680,740)/sky.texture.get_size()
 	sky.z_index = -5
 	add_child(sky)
@@ -57,10 +63,10 @@ func _ready():
 	touch = true
 	label(ui,hud,Rect2(32,24,995,58),23,false)
 	label(ui,notice,Rect2(140,112,1000,64),27)
-	for i in 3:
+	for i in 4:
 		var pad := Label.new()
-		label(ui,pad,Rect2([40,212,1060][i],562,152,124),[62,62,32][i])
-		pad.text = ['<','>','JUMP'][i]
+		label(ui,pad,Rect2([40,212,1060,878][i],562,152,124),[62,62,32,28][i])
+		pad.text = ['<','>','JUMP','HIT'][i]
 		pads.append(pad)
 	pause_button = button(ui,'II',Rect2(1140,26,100,78),pause_game)
 	ui.add_child(overlay)
@@ -123,9 +129,11 @@ func mode(next:String):
 	fingers.clear()
 	for action in ACTIONS: Input.action_release(action)
 	for pad in pads:
-		pad.visible = touch and playing
+		pad.visible = touch and playing and (hero.combat or pad != pads[3])
 		pad.add_theme_stylebox_override('normal',style())
-	if not playing:
+	if next == 'intro':
+		overlay.visible = false
+	elif not playing:
 		var shade := ColorRect.new()
 		shade.size = overlay.size
 		shade.color = Color('02101bc4')
@@ -139,7 +147,7 @@ func title(a:String,b:String):
 
 func menu():
 	mode('menu')
-	title('A B Y S S   R I N G','I woke without a name. The ring was still calling.')
+	title('A B Y S S   R I N G','A broken lock. A forgotten oath.')
 	button(overlay,'CONTINUE' if unlocked else 'BEGIN',Rect2(447,305,386,84),start.bind(unlocked))
 	button(overlay,'CHAPTERS',Rect2(447,404,386,80),chapters)
 	button(overlay,'SOUND   OFF' if sound.muted else 'SOUND   ON',Rect2(447,499,386,74),toggle_sound)
@@ -170,8 +178,25 @@ func resume():
 
 func start(index:int):
 	load_level(index)
-	resume()
-	say('Hold JUMP to leap farther' if OS.has_feature('mobile') or DisplayServer.is_touchscreen_available() else 'A / D    Move      Hold SPACE to leap farther      Esc    Pause')
+	if index==0:
+		mode('intro')
+		intro_time = 0
+		intro(0)
+	else:
+		resume()
+		say(['','Hold HIT or X to break a warden. Or jump over it.','Ride the brass lifts.','Keep your pace through the stair.','One last crossing.'][level])
+
+func intro(dt:float):
+	intro_time += dt
+	var pull := smoothstep(2.55,4.65,intro_time)
+	camera.zoom = Vector2.ONE*lerpf(2.25,1,pull)
+	camera.position = Vector2(300,453).lerp(Vector2(640,360),pull)
+	sky.position = Vector2(820,360)
+	hero.show_frame(16+clampi(int((intro_time-0.95)*5.6),0,15))
+	if intro_time>=4.65:
+		hero.recovery = 0
+		resume()
+		say('CELL XIII     /     Hold JUMP to leap farther')
 
 func finish():
 	mode('won')
@@ -197,6 +222,19 @@ func item(texture:Texture2D,pos:Vector2,h:float):
 
 func load_level(index:int):
 	level = index
+	camera.zoom = Vector2.ONE
+	camera.position.y = 360
+	hero.combat = level>0
+	lifts.clear()
+	lift_gems.clear()
+	eyes.clear()
+	sky.texture = load('res://art/%s.png' % ['prison','vigil','vault','ash','crown'][level])
+	sky.scale = Vector2(1680,740)/sky.texture.get_size()
+	sky.material = null
+	if level==2:
+		var water := ShaderMaterial.new()
+		water.shader = preload('res://water.gdshader')
+		sky.material = water
 	clock = 0
 	deaths = 0
 	found = 0
@@ -215,36 +253,47 @@ func load_level(index:int):
 		var y := int(entry[1])
 		var w := absi(entry[2])
 		ledges.append(Rect2(x,y,w,420))
-		var rock := StaticBody2D.new()
+		var beat:String = entry[3] if entry.size()>3 else ''
+		var moving := beat=='lift'
+		var rock:StaticBody2D = AnimatableBody2D.new() if moving else StaticBody2D.new()
+		if moving: lifts[rock] = y
 		rock.position = Vector2(x,y)
 		terrain.add_child(rock)
 		var shape := CollisionShape2D.new()
 		var box := RectangleShape2D.new()
-		box.size = Vector2(w,420)
+		box.size = Vector2(w,46 if moving else 420)
 		shape.shape = box
 		shape.position = box.size/2
 		rock.add_child(shape)
 		var surface := Sprite2D.new()
-		surface.texture = preload('res://art/basalt.png')
+		surface.texture = preload('res://art/lift.png') if moving else preload('res://art/masonry.png')
 		surface.centered = false
 		surface.region_enabled = true
-		surface.region_rect = Rect2(x%800,10,w*1.4,260)
-		surface.scale = Vector2(w,420)/surface.region_rect.size
+		surface.region_rect = Rect2(Vector2.ZERO,surface.texture.get_size()) if moving else Rect2(x%80,3,minf(940,w*1.55),720)
+		surface.scale = Vector2(w,62 if moving else 420)/surface.region_rect.size
 		rock.add_child(surface)
 		var center := Vector2(x+w*0.5,y)
-		if entry[2]<0:
+		if beat=='eye':
+			var eye = item(preload('res://art/watcher.png'),center-Vector2(0,31),58)
+			eyes[eye] = eye.position
+		if beat=='spike':
 			spikes.append(center)
 			item(preload('res://art/thorn.png'),center+Vector2(0,3),60)
 		if i == 0: checkpoint = Vector2(START.x,y)
 		elif i == route.size()-1:
 			gate = item(preload('res://art/ring.png'),Vector2(x+w-165,y+4),185)
 		else:
-			var gem = item(preload('res://art/shard.png'),center-Vector2(0,145 if entry[2]<0 else 87),44)
+			var gem = item(preload('res://art/shard.png'),center-Vector2(0,145 if beat=='spike' else (45 if beat=='eye' else 74)),44)
+			if beat=="eye": gem.position.x += 115
 			gems[gem] = gem.position.y
+			if moving: lift_gems[gem] = rock
 		if i == int(route.size()/2.0):
 			shrine = item(preload('res://art/shrine.png'),Vector2(x+84,y+3),122)
 			shrine.modulate = Color('819ca6')
 		x += w
+	ambience = preload('res://ambience.gd').new()
+	terrain.add_child(ambience)
+	ambience.setup(x)
 	hero.end_x = x-24
 	respawn()
 
@@ -279,22 +328,39 @@ func _input(e):
 	if e is InputEventScreenTouch and not e.pressed: fingers.erase(e.index)
 	else:
 		var p:Vector2 = e.position
-		if p.y>438 and (p.x<500 or p.x>825): fingers[e.index] = 2 if p.x>825 else (0 if p.x<194 else 1)
+		if p.y>438 and (p.x<500 or p.x>825): fingers[e.index] = (3 if hero.combat and p.x<1040 else 2) if p.x>825 else (0 if p.x<194 else 1)
 		else: fingers.erase(e.index)
-	for i in 3:
+	for i in 4:
 		var active := fingers.values().has(i)
 		if active: Input.action_press(ACTIONS[i])
 		else: Input.action_release(ACTIONS[i])
-		pads[i].visible = true
+		pads[i].visible = i<3 or hero.combat
 		pads[i].add_theme_stylebox_override('normal',style(active))
 
 func _physics_process(dt:float):
+	if state != 'pause': ambience.advance(dt,camera.position.x)
+	if state=='intro':
+		intro(dt)
+		return
 	if state != 'play': return
 	clock += dt
+	gate.modulate = Color(1,0.94+0.06*sin(clock*4),0.9,0.9+0.1*sin(clock*4))
+	for lift in lifts: lift.position.y = lifts[lift]+24*sin(clock*1.85+lift.position.x*0.01)
 	message_time -= dt
 	if message_time<=0: notice.visible = false
 	var p:Vector2 = hero.position
 	var dead := p.y>810
+	for eye in eyes:
+		if not eye.visible: continue
+		var origin:Vector2 = eyes[eye]
+		eye.position = origin+Vector2(32*sin(clock*2+origin.x),9*sin(clock*4.1))
+		eye.rotation = 0.12*sin(clock*3.2)
+		var offset:Vector2 = eye.position-p+Vector2(0,54)
+		var ahead:float = offset.x*(-1 if hero.pose.flip_h else 1)
+		if hero.attack>0.03 and hero.attack<0.32 and ahead>=-14 and ahead<104 and absf(offset.y)<68:
+			eye.visible = false
+			sound.play('gem')
+		elif absf(offset.x)<37 and absf(offset.y)<57: dead = true
 	for tip in spikes:
 		if absf(p.x-tip.x)<29 and p.y>tip.y-45 and p.y<tip.y+12: dead = true
 	if dead or Input.is_action_just_pressed('restart'):
@@ -313,6 +379,7 @@ func _physics_process(dt:float):
 	for gem in gems:
 		if not gem.visible: continue
 		gem.position.y = gems[gem]+sin(clock*3.6+gem.position.x)*6
+		if lift_gems.has(gem): gem.position.y = lift_gems[gem].position.y-92+sin(clock*3.6)*5
 		if absf(p.x-gem.position.x)<42 and absf(p.y-54-gem.position.y)<66:
 			found += 1
 			sound.play('gem')
